@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Support Supervisor</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 42rem; margin: 3rem auto; padding: 0 1rem; color: #1f2328; }
+    form { display: flex; gap: .5rem; }
+    select { flex: 1; padding: .5rem; font-size: 1rem; }
+    button { padding: .5rem 1rem; font-size: 1rem; cursor: pointer; }
+    button:disabled { cursor: progress; }
+    #status { color: #57606a; min-height: 1.5rem; }
+    .answer { background: #f6f8fa; border-radius: 6px; padding: .75rem 1rem; margin: .5rem 0; white-space: pre-wrap; }
+    .error { color: #cf222e; }
+  </style>
+</head>
+<body>
+  <h1>Support Supervisor</h1>
+  <form id="form">
+    <label for="prompt" hidden>Prompt</label>
+    <select id="prompt" required></select>
+    <button id="run" type="submit">Ask</button>
+  </form>
+  <p id="status" aria-live="polite"></p>
+  <div id="answers"></div>
+
+  <script>
+    const select = document.getElementById("prompt");
+    const button = document.getElementById("run");
+    const status = document.getElementById("status");
+    const answers = document.getElementById("answers");
+
+    function setStatus(text, isError = false) {
+      status.textContent = text;
+      status.className = isError ? "error" : "";
+    }
+
+    async function loadPrompts() {
+      const response = await fetch("/api/prompts");
+      const { prompts } = await response.json();
+      for (const prompt of prompts) {
+        select.add(new Option(prompt.text, prompt.id));
+      }
+    }
+
+    document.getElementById("form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      button.disabled = true;
+      answers.replaceChildren();
+      setStatus("Running agents… CPU inference can take a minute.");
+      try {
+        const response = await fetch("/api/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt_id: select.value }),
+        });
+        const result = response.headers.get("Content-Type")?.includes("json")
+          ? await response.json()
+          : { error: await response.text() };
+        if (!response.ok) throw new Error(result.error || response.statusText);
+        setStatus(`Order ${result.order_id} · routed to: ${result.agents.join(", ")}`);
+        for (const answer of result.answers) {
+          const block = document.createElement("div");
+          block.className = "answer";
+          block.textContent = answer;
+          answers.append(block);
+        }
+      } catch (error) {
+        setStatus(`Error: ${error.message}`, true);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    loadPrompts().catch((error) => setStatus(`Could not load prompts: ${error.message}`, true));
+  </script>
+</body>
+</html>

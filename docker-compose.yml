@@ -1,0 +1,120 @@
+services:
+  llm-init:
+    build:
+      context: ./llm
+    image: multi-agent-tiny-llm/llm
+    command: python init_model.py
+    environment:
+      HF_MODEL_ID: ${HF_MODEL_ID:-Qwen/Qwen3.5-0.8B}
+      HF_HOME: /root/.cache/huggingface
+    volumes:
+      - ${HF_CACHE_DIR:-${HOME}/.cache/huggingface}:/root/.cache/huggingface
+
+  llm:
+    image: multi-agent-tiny-llm/llm
+    pull_policy: never
+    command: python server.py
+    environment:
+      HF_MODEL_ID: ${HF_MODEL_ID:-Qwen/Qwen3.5-0.8B}
+      HF_DEVICE: ${HF_DEVICE:-cpu}
+      HF_HOME: /root/.cache/huggingface
+      HF_HUB_OFFLINE: "1"
+    volumes:
+      - ${HF_CACHE_DIR:-${HOME}/.cache/huggingface}:/root/.cache/huggingface
+    depends_on:
+      llm-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health', timeout=5)"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+
+  mcp:
+    build:
+      context: ./mcp
+    command: python server.py
+    environment:
+      SUPPORT_API_URL: http://api:8000
+      LLM_URL: http://llm:8002
+    depends_on:
+      api:
+        condition: service_healthy
+      llm:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/health', timeout=5)"]
+      interval: 5s
+      timeout: 10s
+      retries: 15
+
+  api:
+    build:
+      context: ./api
+    command: python server.py
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  order-agent:
+    build:
+      context: ./agents
+    command: python server.py
+    environment:
+      AGENT_ROLE: order
+      SUPPORT_API_URL: http://api:8000
+      MCP_URL: http://mcp:8003/mcp
+      LLM_URL: http://llm:8002
+    depends_on:
+      mcp:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  policy-agent:
+    build:
+      context: ./agents
+    command: python server.py
+    environment:
+      AGENT_ROLE: policy
+      SUPPORT_API_URL: http://api:8000
+      MCP_URL: http://mcp:8003/mcp
+      LLM_URL: http://llm:8002
+    depends_on:
+      mcp:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  supervisor:
+    build:
+      context: ./supervisor
+    command: python main.py serve
+    environment:
+      ORDER_ID: ${ORDER_ID:-ORD-1001}
+      PROMPT: ${PROMPT:-}
+      ORDER_AGENT_URL: http://order-agent:8001/ws
+      POLICY_AGENT_URL: http://policy-agent:8001/ws
+      MCP_URL: http://mcp:8003/mcp
+      LLM_URL: http://llm:8002
+    ports:
+      - "127.0.0.1:${UI_PORT:-8080}:8080"
+    depends_on:
+      order-agent:
+        condition: service_healthy
+      policy-agent:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

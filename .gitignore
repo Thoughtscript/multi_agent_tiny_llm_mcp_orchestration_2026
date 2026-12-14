@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.cache/
+.huggingface/
+huggingface/
+models--*/
+datasets--*/
+*.safetensors
+*.gguf
+*.ckpt
+*.pt
+*.pth
+pytorch_model*.bin
+tf_model*.h5
+flax_model*.msgpack
