@@ -7,6 +7,8 @@ import os
 import aiohttp
 from aiohttp import web
 
+from common.llm import generate_text
+
 ROLE = web.AppKey("role", str)
 SUPPORT_API_URL = web.AppKey("support_api_url", str)
 MCP_URL = web.AppKey("mcp_url", str | None)
@@ -85,17 +87,7 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
                 f"Customer request: {json.dumps(prompt)}\n"
                 f"Support data: {json.dumps(data)}"
             )
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=180)) as session:
-                async with session.post(
-                    llm_url.rstrip("/") + "/generate",
-                    json={"prompt": instruction, "max_new_tokens": 256},
-                ) as response:
-                    response.raise_for_status()
-                    output = await response.json()
-            answer = output.get("text")
-            if not isinstance(answer, str) or not answer.strip():
-                raise ValueError("LLM returned an empty specialist answer")
-            result["answer"] = answer.strip()
+            result["answer"] = await generate_text(llm_url, instruction, 256)
         await ws.send_json({"type": "result", "data": result})
     except (ValueError, TypeError, KeyError, RuntimeError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
         await ws.send_json({"type": "error", "message": f"{type(exc).__name__}: {exc}"})

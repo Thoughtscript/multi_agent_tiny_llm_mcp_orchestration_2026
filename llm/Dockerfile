@@ -10,10 +10,10 @@ ENV PYTHONUNBUFFERED=1 \
     HF_HUB_DOWNLOAD_TIMEOUT=60
 
 COPY requirements.txt .
-# CPU-only Torch avoids the multi-GB CUDA/Triton wheels from PyPI.
+# CPU-only wheels avoid the multi-GB CUDA/Triton dependencies from PyPI.
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.8,<3" \
+    pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.8,<3" "torchvision>=0.23,<1" \
     && pip install -r requirements.txt
-COPY init_model.py server.py ./
+COPY init_model.py ./
 
 RUN mkdir -p "$HF_HOME"

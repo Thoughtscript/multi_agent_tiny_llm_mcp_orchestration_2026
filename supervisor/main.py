@@ -14,6 +14,8 @@ import aiohttp
 from aiohttp import web
 from langgraph.graph import END, START, StateGraph
 
+from common.llm import generate_text
+
 PROMPTS = (
     {"id": "order-and-returns", "text": "What is the status of my order and what is the return policy?"},
     {"id": "order-status", "text": "Where is order ORD-1002?"},
@@ -104,16 +106,7 @@ def build_graph(order_url: str, policy_url: str, llm_url: str | None = None):
                 '{"agents":["order","policy"]}.\n'
                 f"Customer request: {json.dumps(prompt)}"
             )
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=180)) as session:
-                async with session.post(
-                    llm_url.rstrip("/") + "/generate",
-                    json={"prompt": instruction, "max_new_tokens": 128},
-                ) as response:
-                    response.raise_for_status()
-                    output = await response.json()
-            text = output.get("text")
-            if not isinstance(text, str) or not text.strip():
-                raise RuntimeError("LLM returned an empty routing response")
+            text = await generate_text(llm_url, instruction, 128)
             try:
                 route = json.loads(text)
             except json.JSONDecodeError as exc:
@@ -279,7 +272,7 @@ def serve() -> None:
     graph = build_graph(
         os.getenv("ORDER_AGENT_URL", "http://localhost:8001/ws"),
         os.getenv("POLICY_AGENT_URL", "http://localhost:8002/ws"),
-        os.getenv("LLM_URL", "http://localhost:8002"),
+        os.getenv("LLM_URL", "http://localhost:8000"),
     )
     prompt = os.getenv("PROMPT", "").strip()
     examples = [prompt] if prompt else [item["text"] for item in PROMPTS]
@@ -298,7 +291,7 @@ async def main() -> None:
     graph = build_graph(
         os.getenv("ORDER_AGENT_URL", "http://localhost:8001/ws"),
         os.getenv("POLICY_AGENT_URL", "http://localhost:8002/ws"),
-        os.getenv("LLM_URL", "http://localhost:8002") if prompt else None,
+        os.getenv("LLM_URL", "http://localhost:8000") if prompt else None,
     )
     initial: State = {"order_id": order_id}
     if prompt:

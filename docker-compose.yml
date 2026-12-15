@@ -10,10 +10,11 @@ services:
     volumes:
       - ${HF_CACHE_DIR:-${HOME}/.cache/huggingface}:/root/.cache/huggingface
 
-  llm:
+  transformers:
     image: multi-agent-tiny-llm/llm
     pull_policy: never
-    command: python server.py
+    entrypoint: ["/bin/sh", "-c"]
+    command: ['exec transformers serve "$$HF_MODEL_ID" --host 0.0.0.0 --port 8000 --device "$$HF_DEVICE"']
     environment:
       HF_MODEL_ID: ${HF_MODEL_ID:-Qwen/Qwen3.5-0.8B}
       HF_DEVICE: ${HF_DEVICE:-cpu}
@@ -25,23 +26,25 @@ services:
       llm-init:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health', timeout=5)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
       interval: 5s
       timeout: 10s
       retries: 30
-      start_period: 60s
+      start_period: 180s
 
   mcp:
     build:
-      context: ./mcp
+      context: .
+      dockerfile: mcp/Dockerfile
     command: python server.py
     environment:
       SUPPORT_API_URL: http://api:8000
-      LLM_URL: http://llm:8002
+      LLM_URL: http://transformers:8000
+      HF_MODEL_ID: ${HF_MODEL_ID:-Qwen/Qwen3.5-0.8B}
     depends_on:
       api:
         condition: service_healthy
-      llm:
+      transformers:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/health', timeout=5)"]
@@ -61,13 +64,15 @@ services:
 
   order-agent:
     build:
-      context: ./agents
+      context: .
+      dockerfile: agents/Dockerfile
     command: python server.py
     environment:
       AGENT_ROLE: order
       SUPPORT_API_URL: http://api:8000
       MCP_URL: http://mcp:8003/mcp
-      LLM_URL: http://llm:8002
+      LLM_URL: http://transformers:8000
+      HF_MODEL_ID: ${HF_MODEL_ID:-Qwen/Qwen3.5-0.8B}
     depends_on:
       mcp:
         condition: service_healthy
@@ -79,13 +84,15 @@ services:
 
   policy-agent:
     build:
-      context: ./agents
+      context: .
+      dockerfile: agents/Dockerfile
     command: python server.py
     environment:
       AGENT_ROLE: policy
       SUPPORT_API_URL: http://api:8000
       MCP_URL: http://mcp:8003/mcp
-      LLM_URL: http://llm:8002
+      LLM_URL: http://transformers:8000
+      HF_MODEL_ID: ${HF_MODEL_ID:-Qwen/Qwen3.5-0.8B}
     depends_on:
       mcp:
         condition: service_healthy
@@ -97,7 +104,8 @@ services:
 
   supervisor:
     build:
-      context: ./supervisor
+      context: .
+      dockerfile: supervisor/Dockerfile
     command: python main.py serve
     environment:
       ORDER_ID: ${ORDER_ID:-ORD-1001}
@@ -105,7 +113,8 @@ services:
       ORDER_AGENT_URL: http://order-agent:8001/ws
       POLICY_AGENT_URL: http://policy-agent:8001/ws
       MCP_URL: http://mcp:8003/mcp
-      LLM_URL: http://llm:8002
+      LLM_URL: http://transformers:8000
+      HF_MODEL_ID: ${HF_MODEL_ID:-Qwen/Qwen3.5-0.8B}
     ports:
       - "127.0.0.1:${UI_PORT:-8080}:8080"
     depends_on:

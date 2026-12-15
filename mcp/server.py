@@ -6,6 +6,8 @@ from typing import Any
 import aiohttp
 from aiohttp import web
 
+from common.llm import generate_text
+
 SUPPORT_API_URL = web.AppKey("support_api_url", str)
 LLM_URL = web.AppKey("llm_url", str)
 
@@ -71,14 +73,8 @@ async def dispatch_tool(request: web.Request, name: str, arguments: dict[str, An
             f"Order: {arguments['order']}\n"
             f"Policy: {arguments['policy']}"
         )
-        timeout = aiohttp.ClientTimeout(total=180)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(
-                request.app[LLM_URL].rstrip("/") + "/generate",
-                json={"prompt": prompt, "max_new_tokens": 256},
-            ) as response:
-                response.raise_for_status()
-                return await response.json()
+        text = await generate_text(request.app[LLM_URL], prompt, 256)
+        return {"text": text, "model": os.getenv("HF_MODEL_ID", "Qwen/Qwen3.5-0.8B")}
     raise ValueError(f"Unknown tool: {name}")
 
 
@@ -129,7 +125,7 @@ async def rpc(request: web.Request) -> web.Response:
 def create_app(support_api_url: str | None = None, llm_url: str | None = None) -> web.Application:
     app = web.Application()
     app[SUPPORT_API_URL] = support_api_url or os.getenv("SUPPORT_API_URL", "http://localhost:8000")
-    app[LLM_URL] = llm_url or os.getenv("LLM_URL", "http://localhost:8002")
+    app[LLM_URL] = llm_url or os.getenv("LLM_URL", "http://localhost:8000")
     app.add_routes([
         web.get("/health", health),
         web.post("/mcp", rpc),

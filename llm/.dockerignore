@@ -2,4 +2,3 @@
 !Dockerfile
 !requirements.txt
 !init_model.py
-!server.py

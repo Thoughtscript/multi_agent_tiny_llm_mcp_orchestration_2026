@@ -1,8 +1,9 @@
 FROM python:3.12-slim
 
 WORKDIR /app
-COPY requirements.txt .
+COPY supervisor/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY main.py index.html ./
+COPY supervisor/main.py supervisor/index.html ./
+COPY common ./common
 
 ENV PYTHONUNBUFFERED=1

@@ -9,6 +9,7 @@ from aiohttp.test_utils import TestServer
 
 from agents import server as agent
 from api import server as api
+from common.llm import generate_text
 from mcp import server as mcp
 from supervisor import main as supervisor
 
@@ -97,22 +98,58 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
                 rpc = await response.json()
             self.assertEqual(rpc["result"]["structuredContent"]["status"], "Shipped")
 
+    async def test_mcp_summary_and_invalid_chat_response(self):
+        requests = []
+        valid = True
+
+        async def generate(request):
+            requests.append(await request.json())
+            if valid:
+                return web.json_response({"choices": [{"message": {"content": " Summary. "}}]})
+            return web.json_response({"choices": []})
+
+        llm_app = web.Application()
+        llm_app.router.add_post("/v1/chat/completions", generate)
+        llm_url = str((await self.start_server(llm_app)).make_url(""))
+        mcp_server = await self.start_server(mcp.create_app("unused", llm_url))
+        async with ClientSession() as session:
+            async with session.post(mcp_server.make_url("/mcp"), json={
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "summarize_support", "arguments": {"order": {"status": "Shipped"}, "policy": "30 days"}},
+            }) as response:
+                result = await response.json()
+        self.assertEqual(result["result"]["structuredContent"]["text"], "Summary.")
+        self.assertEqual(requests[0]["max_tokens"], 256)
+        self.assertIn("30 days", requests[0]["messages"][0]["content"])
+
+        valid = False
+        with self.assertRaisesRegex(RuntimeError, "invalid chat completion"):
+            await generate_text(llm_url, "hello", 20)
+
     async def test_prompt_routes_to_selected_agents_and_uses_support_data(self):
         requests = []
         selected = ["order"]
 
         async def generate(request):
             payload = await request.json()
-            prompt = payload["prompt"]
+            self.assertEqual(payload["temperature"], 0)
+            self.assertIn(payload["max_tokens"], (128, 256))
+            self.assertTrue(payload["model"])
+            self.assertEqual(payload["messages"][0]["role"], "user")
+            prompt = payload["messages"][0]["content"]
             requests.append(prompt)
             if "Choose the support agents needed" in prompt:
-                return web.json_response({"text": json.dumps({"agents": selected})})
-            if "order customer support specialist" in prompt:
-                return web.json_response({"text": "Your order has shipped."})
-            return web.json_response({"text": "Returns are allowed within 30 days."})
+                text = json.dumps({"agents": selected})
+            elif "order customer support specialist" in prompt:
+                text = "Your order has shipped."
+            else:
+                text = "Returns are allowed within 30 days."
+            return web.json_response({"choices": [{"message": {"content": text}}]})
 
         llm_app = web.Application()
-        llm_app.router.add_post("/generate", generate)
+        llm_app.router.add_post("/v1/chat/completions", generate)
         llm_server = await self.start_server(llm_app)
         llm_url = str(llm_server.make_url(""))
         api_server = await self.start_server(api.create_app())
@@ -149,13 +186,15 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_ui_runs_only_predefined_prompts(self):
         async def generate(request):
-            prompt = (await request.json())["prompt"]
+            prompt = (await request.json())["messages"][0]["content"]
             if "Choose the support agents needed" in prompt:
-                return web.json_response({"text": '{"agents":["order"]}'})
-            return web.json_response({"text": "Your mug was delivered."})
+                text = '{"agents":["order"]}'
+            else:
+                text = "Your mug was delivered."
+            return web.json_response({"choices": [{"message": {"content": text}}]})
 
         llm_app = web.Application()
-        llm_app.router.add_post("/generate", generate)
+        llm_app.router.add_post("/v1/chat/completions", generate)
         llm_url = str((await self.start_server(llm_app)).make_url(""))
         api_url = str((await self.start_server(api.create_app())).make_url(""))
         order_agent = await self.start_server(agent.create_app("order", api_url, None, llm_url))
@@ -195,12 +234,12 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_routing_and_failed_inference_are_errors(self):
         async def generate(request):
             payload = await request.json()
-            if "Choose the support agents needed" in payload["prompt"]:
-                return web.json_response({"text": '{"agents":["unknown"]}'})
+            if "Choose the support agents needed" in payload["messages"][0]["content"]:
+                return web.json_response({"choices": [{"message": {"content": '{"agents":["unknown"]}'}}]})
             raise web.HTTPServiceUnavailable()
 
         llm_app = web.Application()
-        llm_app.router.add_post("/generate", generate)
+        llm_app.router.add_post("/v1/chat/completions", generate)
         llm_server = await self.start_server(llm_app)
         llm_url = str(llm_server.make_url(""))
         graph = supervisor.build_graph("unused", "unused", llm_url)

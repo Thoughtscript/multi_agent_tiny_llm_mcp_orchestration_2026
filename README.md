@@ -42,10 +42,14 @@ port). Pick a predefined prompt and select **Ask**; the server only accepts
 prompts from its predefined list. A failed example is logged without stopping
 the server. Stop everything with `docker compose down`.
 
-Set `HF_MODEL_ID` to override the default `Qwen/Qwen3.5-0.8B` model. The LLM image installs CPU-only PyTorch, so `HF_DEVICE` defaults to `cpu`.
+Set `HF_MODEL_ID` to override the default `Qwen/Qwen3.5-0.8B` model. The
+Hugging Face `transformers serve` process loads and serves the model, and the
+application calls its chat-completions API directly. The image includes CPU-only
+PyTorch as the Transformers runtime, and `HF_DEVICE` defaults to `cpu`.
 
 The `llm-init` service downloads the model into the cache (with retries) before
-the `llm` service starts; `llm` then loads it with `HF_HUB_OFFLINE=1`. On slow
+the `transformers` service starts; it then loads the model with
+`HF_HUB_OFFLINE=1`. On slow
 connections, download the model once up front:
 
 ```bash
@@ -92,7 +96,8 @@ The API implements `GET /api/orders?order_id=ORD-1001` and `GET /api/return-poli
 - [`agents/`](agents/): WebSocket server used by the order and policy services.
 - [`api/`](api/): REST service and fictional data.
 - [`mcp/`](mcp/): MCP-style JSON-RPC 2.0 tool server.
-- [`llm/`](llm/): Hugging Face Transformers Qwen3.5 generation service.
+- [`common/`](common/): shared Transformers API client.
+- [`llm/`](llm/): Hugging Face Transformers server configuration.
 - [`tests/`](tests/): workflow and failure-path tests.
 
 ## Run tests locally
@@ -105,4 +110,4 @@ python3 -m venv .venv
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Tests use a fake LLM and temporary local HTTP and WebSocket servers; Docker is not required. Install `llm/requirements.txt` separately to run the real model service locally.
+Tests use fake LLM servers and temporary local HTTP and WebSocket servers; Docker is not required. Install `llm/requirements.txt` separately to run the real model service locally.
